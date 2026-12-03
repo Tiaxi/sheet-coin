@@ -24,6 +24,16 @@ cp .env.example .env   # edit with your credentials
 docker compose up -d
 ```
 
+The service speaks plain HTTP and sends Basic Auth credentials with every request, so run it behind a reverse proxy that terminates HTTPS, such as Caddy:
+
+```
+sheet-coin.example.com {
+    reverse_proxy 127.0.0.1:19877
+}
+```
+
+Compose publishes the port on `127.0.0.1` by default, so only a proxy on the same host can reach it. If your proxy runs elsewhere, set `SHEET_COIN_BIND_ADDRESS` and keep the port closed to the internet; Docker's published ports bypass host firewalls such as `ufw`.
+
 ### Local
 
 ```bash
@@ -43,6 +53,8 @@ All settings are loaded from environment variables (prefix `SHEET_COIN_`) or a `
 | `SHEET_COIN_POLLING_INTERVAL` | No | `45` | Seconds between CoinGecko polls |
 | `SHEET_COIN_API_TIMEOUT` | No | `60` | HTTP timeout for API calls |
 | `SHEET_COIN_LOG_LEVEL` | No | `INFO` | Logging level |
+| `SHEET_COIN_BIND_ADDRESS` | No | `127.0.0.1` | Host address Docker Compose publishes the port on |
+| `TZ` | No | `UTC` | Timezone for log timestamps in Docker |
 
 ## API
 
@@ -83,4 +95,4 @@ uv sync
 uv run pytest -v
 ```
 
-Requires Python >= 3.13.
+Requires Python >= 3.14.

@@ -3,8 +3,12 @@ services:
     container_name: sheet-coin
     build: .
     env_file: .env
+    environment:
+      # Keep the app on the same port Compose maps and probes, even when the
+      # shell overrides the value in .env.
+      SHEET_COIN_PORT: ${SHEET_COIN_PORT:-19877}
     ports:
-      - "${SHEET_COIN_PORT:-19877}:${SHEET_COIN_PORT:-19877}"
+      - "${SHEET_COIN_BIND_ADDRESS:-127.0.0.1}:${SHEET_COIN_PORT:-19877}:${SHEET_COIN_PORT:-19877}"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${SHEET_COIN_PORT:-19877}/health')"]
