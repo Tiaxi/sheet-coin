@@ -11,8 +11,9 @@ if TYPE_CHECKING:
 
 import httpx
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from pydantic import TypeAdapter, ValidationError
 
 from .collector import CryptoDataCollector
 from .config import Settings, get_settings
@@ -20,6 +21,7 @@ from .config import Settings, get_settings
 logger = logging.getLogger(__name__)
 security = HTTPBasic()
 router = APIRouter()
+coin_ids_adapter = TypeAdapter(list[str])
 
 
 def verify_credentials(
@@ -39,9 +41,13 @@ def get_collector(request: Request) -> CryptoDataCollector:
     return request.app.state.collector
 
 
-@router.get("/health")
-async def health() -> dict[str, str]:
-    """Return a simple health-check response."""
+@router.get("/health", response_model=None)
+async def health(
+    collector: Annotated[CryptoDataCollector, Depends(get_collector)],
+) -> dict[str, str] | JSONResponse:
+    """Report unhealthy when cached market data has stopped refreshing."""
+    if collector.is_stale():
+        return JSONResponse(status_code=503, content={"status": "stale"})
     return {"status": "ok"}
 
 
@@ -51,8 +57,13 @@ async def get_coin_data(
     collector: Annotated[CryptoDataCollector, Depends(get_collector)],
 ) -> dict:
     """Return cached coin data for the requested IDs."""
-    body = await request.json()
-    return collector.get_data(body)
+    try:
+        coin_ids = coin_ids_adapter.validate_json(await request.body())
+    except ValidationError as err:
+        raise HTTPException(
+            status_code=422, detail="Body must be a JSON array of coin IDs"
+        ) from err
+    return collector.get_data(coin_ids)
 
 
 @router.post("/proxy", dependencies=[Depends(verify_credentials)], response_model=None)
