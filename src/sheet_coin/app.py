@@ -1,10 +1,14 @@
 """FastAPI application exposing CoinGecko data to Google Sheets."""
 
+import asyncio
+import contextlib
+import ipaddress
+import json
 import logging
 import secrets
+import socket
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Annotated
-from urllib.parse import urlparse
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -13,7 +17,7 @@ import httpx
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from .collector import CryptoDataCollector
 from .config import Settings, get_settings
@@ -22,6 +26,14 @@ logger = logging.getLogger(__name__)
 security = HTTPBasic()
 router = APIRouter()
 coin_ids_adapter = TypeAdapter(list[str])
+
+MAX_PROXY_RESPONSE_BYTES = 5 * 1024 * 1024
+
+
+class ProxyRequest(BaseModel):
+    """Body of a /proxy request."""
+
+    url: str | None = None
 
 
 def verify_credentials(
@@ -66,25 +78,83 @@ async def get_coin_data(
     return collector.get_data(coin_ids)
 
 
-@router.post("/proxy", dependencies=[Depends(verify_credentials)], response_model=None)
-async def proxy_request(request: Request) -> dict | Response:
-    """Forward a GET request to an arbitrary URL and return the JSON response."""
-    body = await request.json()
-    if "url" not in body:
-        return Response(status_code=204)
-    parsed = urlparse(body["url"])
-    if parsed.scheme not in ("https", "http"):
-        raise HTTPException(status_code=400, detail="Only HTTP(S) URLs are allowed")
-    logger.info("Proxy request for %s", body["url"])
+async def resolve_public_addresses(host: str, port: int) -> list[str]:
+    """Resolve host and return its addresses, refusing non-public destinations."""
     try:
-        async with httpx.AsyncClient() as client:
-            resp = await client.get(body["url"])
-        resp.raise_for_status()
-    except (httpx.HTTPError, ValueError) as err:
-        logger.exception("Proxy request failed: %s", body["url"])
+        infos = await asyncio.get_running_loop().getaddrinfo(
+            host, port, type=socket.SOCK_STREAM
+        )
+    except OSError as err:
         raise HTTPException(status_code=502, detail="Upstream request failed") from err
-    else:
-        return resp.json()
+    addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
+    if not addresses or not all(address.is_global for address in addresses):
+        raise HTTPException(status_code=403, detail="Destination is not allowed")
+    return list(dict.fromkeys(str(address) for address in addresses))
+
+
+async def fetch_json(url: httpx.URL, address: str) -> JSONResponse:
+    """GET url from the pinned address and return its bounded JSON body."""
+    host = url.raw_host.decode("ascii")
+    extensions = {"sni_hostname": host} if url.scheme == "https" else {}
+    async with (
+        httpx.AsyncClient(trust_env=False) as client,
+        client.stream(
+            "GET",
+            url.copy_with(host=address),
+            headers={
+                "Host": url.netloc.decode("ascii"),
+                "Accept-Encoding": "identity",
+            },
+            extensions=extensions,
+        ) as resp,
+    ):
+        resp.raise_for_status()
+        # Read raw bytes so the size cap holds; a compressed body could expand.
+        if resp.headers.get("Content-Encoding", "identity").lower() != "identity":
+            msg = "Upstream response is compressed"
+            raise ValueError(msg)
+        body = bytearray()
+        async for chunk in resp.aiter_raw():
+            body += chunk
+            if len(body) > MAX_PROXY_RESPONSE_BYTES:
+                msg = "Upstream response is too large"
+                raise ValueError(msg)
+    # Rendering here rejects NaN and Infinity, which JSON responses cannot encode.
+    return JSONResponse(json.loads(body))
+
+
+@router.post("/proxy", dependencies=[Depends(verify_credentials)], response_model=None)
+async def proxy_request(request: Request) -> Response:
+    """Forward a GET request to a public URL and return the JSON response."""
+    try:
+        body = ProxyRequest.model_validate_json(await request.body())
+    except ValidationError as err:
+        raise HTTPException(
+            status_code=422, detail='Body must be a JSON object like {"url": ...}'
+        ) from err
+    if body.url is None:
+        return Response(status_code=204)
+    try:
+        url = httpx.URL(body.url)
+    except httpx.InvalidURL as err:
+        raise HTTPException(status_code=400, detail="Invalid URL") from err
+    if url.scheme not in ("https", "http") or not url.host:
+        raise HTTPException(status_code=400, detail="Only HTTP(S) URLs are allowed")
+    destination = f"{url.scheme}://{url.host}"
+    logger.info("Proxy request to %s", destination)
+    addresses = await resolve_public_addresses(
+        url.raw_host.decode("ascii"), url.port or (443 if url.scheme == "https" else 80)
+    )
+    try:
+        for address in addresses[:-1]:
+            with contextlib.suppress(httpx.ConnectError, httpx.ConnectTimeout):
+                return await fetch_json(url, address)
+        return await fetch_json(url, addresses[-1])
+    except (httpx.HTTPError, ValueError) as err:
+        logger.warning(
+            "Proxy request to %s failed: %s", destination, type(err).__name__
+        )
+        raise HTTPException(status_code=502, detail="Upstream request failed") from err
 
 
 def create_app(
@@ -125,6 +195,8 @@ def main() -> None:
         level=settings.log_level,
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
     )
+    # httpx logs full request URLs at INFO, including /proxy query strings.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     uvicorn.run(
         "sheet_coin.app:create_app",
         host="0.0.0.0",  # noqa: S104
