@@ -8,7 +8,7 @@ Built with Python 3.14, FastAPI, httpx, and uv.
 
 1. The proxy polls CoinGecko every 45 seconds (configurable) and caches coin + global market data in memory.
 2. Your Google Apps Script sends a POST with a list of coin IDs and gets back the cached data instantly.
-3. A generic proxy endpoint lets the script fetch any HTTPS URL through your server if needed.
+3. A generic proxy endpoint lets the script fetch any public HTTP(S) JSON URL through your server if needed.
 
 Both endpoints are protected with HTTP Basic authentication.
 
@@ -66,13 +66,15 @@ Returns `200 {"status": "ok"}`, or `503 {"status": "stale"}` when global market 
 
 ### `POST /proxy`
 
-Proxies a GET request to an arbitrary HTTP(S) URL:
+Proxies a GET request to a public HTTP(S) URL and returns its JSON body:
 
 ```bash
 curl -u user:pass -X POST -H 'Content-Type: application/json' \
   -d '{"url": "https://api.coingecko.com/api/v3/ping"}' \
   http://localhost:19877/proxy
 ```
+
+Destinations that resolve to private, loopback, link-local, or other non-public addresses are refused with `403`. Redirects are not followed. Upstream errors, non-JSON bodies, and bodies over 5 MB return `502`. Logs record only the destination's scheme and host.
 
 ## Development
 
