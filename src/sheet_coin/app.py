@@ -10,8 +10,8 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
 import httpx
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
-from fastapi.responses import Response
+from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from .collector import CryptoDataCollector
@@ -39,20 +39,23 @@ def get_collector(request: Request) -> CryptoDataCollector:
     return request.app.state.collector
 
 
-@router.get("/health")
-async def health() -> dict[str, str]:
-    """Return a simple health-check response."""
+@router.get("/health", response_model=None)
+async def health(
+    collector: Annotated[CryptoDataCollector, Depends(get_collector)],
+) -> dict[str, str] | JSONResponse:
+    """Report unhealthy when cached market data has stopped refreshing."""
+    if collector.is_stale():
+        return JSONResponse(status_code=503, content={"status": "stale"})
     return {"status": "ok"}
 
 
 @router.post("/coins", dependencies=[Depends(verify_credentials)])
 async def get_coin_data(
-    request: Request,
+    coin_ids: Annotated[list[str], Body()],
     collector: Annotated[CryptoDataCollector, Depends(get_collector)],
 ) -> dict:
     """Return cached coin data for the requested IDs."""
-    body = await request.json()
-    return collector.get_data(body)
+    return collector.get_data(coin_ids)
 
 
 @router.post("/proxy", dependencies=[Depends(verify_credentials)], response_model=None)

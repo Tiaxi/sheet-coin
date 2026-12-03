@@ -58,6 +58,12 @@ curl -u user:pass -X POST -H 'Content-Type: application/json' \
 
 Response includes data for each requested coin plus a `global` key with market-wide data. The first request for a given coin returns `null` until the next polling cycle fetches it.
 
+Each requested coin stays in the polling schedule for an hour after its last request, up to 100 coins; the least recently requested coins are dropped first.
+
+### `GET /health`
+
+Returns `200 {"status": "ok"}`, or `503 {"status": "stale"}` when global market data has not refreshed for five polling intervals plus the API timeout.
+
 ### `POST /proxy`
 
 Proxies a GET request to an arbitrary HTTP(S) URL:
