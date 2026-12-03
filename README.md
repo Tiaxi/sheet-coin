@@ -24,7 +24,7 @@ cp .env.example .env   # edit with your credentials
 docker compose up -d
 ```
 
-The service speaks plain HTTP and sends Basic Auth credentials with every request, so run it behind a reverse proxy that terminates HTTPS, such as Caddy:
+The service speaks plain HTTP, and clients send Basic Auth credentials with every request to `/coins` and `/proxy`, so run it behind a reverse proxy that terminates HTTPS, such as Caddy:
 
 ```
 sheet-coin.example.com {
@@ -32,7 +32,7 @@ sheet-coin.example.com {
 }
 ```
 
-Compose publishes the port on `127.0.0.1` by default, so only a proxy on the same host can reach it. If your proxy runs elsewhere, set `SHEET_COIN_BIND_ADDRESS` and keep the port closed to the internet; Docker's published ports bypass host firewalls such as `ufw`.
+Compose publishes the port on `127.0.0.1` by default, so only a proxy on the same host can reach it. This needs Docker Engine 28.0.0 or later; older versions let hosts on the same local network reach loopback-published ports. If your proxy runs elsewhere, set `SHEET_COIN_BIND_ADDRESS` and keep the port closed to the internet; Docker's published ports bypass host firewalls such as `ufw`.
 
 ### Local
 
