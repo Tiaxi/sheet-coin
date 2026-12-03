@@ -56,7 +56,7 @@ class CryptoDataCollector:
             resp.raise_for_status()
             data = resp.json()
             await asyncio.sleep(POLLING_DELAY)
-        except httpx.HTTPError, ValueError:
+        except httpx.HTTPError, httpx.InvalidURL, ValueError:
             logger.exception("API call failed: %s", url)
             return None
         else:
@@ -85,10 +85,12 @@ class CryptoDataCollector:
     async def _update_all(self) -> None:
         start = time.monotonic()
         logger.info("Updating coin data")
-        expired = time.monotonic() - REQUEST_TTL
-        for coin, requested_at in list(self.requested_coins.items()):
-            if requested_at < expired:
-                self.requested_coins.pop(coin, None)
+        for coin in list(self.requested_coins):
+            requested_at = self.requested_coins.get(coin)
+            if requested_at is None:
+                continue
+            if requested_at < time.monotonic() - REQUEST_TTL:
+                del self.requested_coins[coin]
             else:
                 await self._fetch_coin(coin)
         await self._fetch_global()

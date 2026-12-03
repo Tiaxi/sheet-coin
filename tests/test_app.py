@@ -62,6 +62,18 @@ def test_coins_endpoint_rejects_non_list_body():
     assert collector.requested_coins == {}
 
 
+def test_coins_endpoint_accepts_json_without_json_content_type():
+    client, _ = make_client()
+    resp = client.post(
+        "/coins",
+        content='["bitcoin"]',
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        auth=("testuser", "testpass"),
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"bitcoin": None, "global": None}
+
+
 def test_health_reports_ok_while_data_is_fresh():
     client, _ = make_client()
     resp = client.get("/health")

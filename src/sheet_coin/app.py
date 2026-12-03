@@ -10,9 +10,10 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
 import httpx
-from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from pydantic import TypeAdapter, ValidationError
 
 from .collector import CryptoDataCollector
 from .config import Settings, get_settings
@@ -20,6 +21,7 @@ from .config import Settings, get_settings
 logger = logging.getLogger(__name__)
 security = HTTPBasic()
 router = APIRouter()
+coin_ids_adapter = TypeAdapter(list[str])
 
 
 def verify_credentials(
@@ -51,10 +53,16 @@ async def health(
 
 @router.post("/coins", dependencies=[Depends(verify_credentials)])
 async def get_coin_data(
-    coin_ids: Annotated[list[str], Body()],
+    request: Request,
     collector: Annotated[CryptoDataCollector, Depends(get_collector)],
 ) -> dict:
     """Return cached coin data for the requested IDs."""
+    try:
+        coin_ids = coin_ids_adapter.validate_json(await request.body())
+    except ValidationError as err:
+        raise HTTPException(
+            status_code=422, detail="Body must be a JSON array of coin IDs"
+        ) from err
     return collector.get_data(coin_ids)
 
 

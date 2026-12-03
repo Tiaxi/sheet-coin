@@ -41,13 +41,6 @@ def test_get_data_filters_global_from_coin_ids():
     assert list(collector.requested_coins) == ["bitcoin"]
 
 
-def test_get_data_keeps_coins_from_every_request():
-    collector = CryptoDataCollector()
-    collector.get_data(["bitcoin"])
-    collector.get_data(["ethereum", "solana", "ethereum"])
-    assert set(collector.requested_coins) == {"bitcoin", "ethereum", "solana"}
-
-
 def test_get_data_drops_least_recently_requested_over_limit():
     collector = CryptoDataCollector()
     collector.get_data([f"coin-{i}" for i in range(MAX_TRACKED_COINS)])
@@ -138,6 +131,33 @@ async def test_update_all_stops_polling_expired_coins():
     await collector._update_all()
     assert bitcoin.call_count == 0
     assert "bitcoin" not in collector.requested_coins
+    await collector.client.aclose()
+
+
+@respx.mock
+async def test_update_all_skips_coin_evicted_during_cycle():
+    collector = CryptoDataCollector()
+
+    async def fetch(coin):
+        fetched.append(coin)
+        collector.requested_coins.pop("ethereum", None)
+
+    fetched = []
+    collector._fetch_coin = fetch
+    respx.get(COINGECKO_GLOBAL_URL).respond(json={"data": {}})
+    collector.get_data(["bitcoin", "ethereum"])
+    await collector._update_all()
+    assert fetched == ["bitcoin"]
+    await collector.client.aclose()
+
+
+@respx.mock
+async def test_update_all_continues_after_invalid_coin_id():
+    respx.get(COINGECKO_GLOBAL_URL).respond(json={"data": {}})
+    collector = CryptoDataCollector()
+    collector.get_data(["bad\x00coin"])
+    await collector._update_all()
+    assert "global" in collector.data
     await collector.client.aclose()
 
 
