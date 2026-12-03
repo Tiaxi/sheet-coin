@@ -21,3 +21,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv run pytest
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv export --locked --no-dev --no-emit-project --no-hashes --no-header --output-file requirements.txt
+      - run: uvx pip-audit --requirement requirements.txt --no-deps --progress-spinner off

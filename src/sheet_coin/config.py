@@ -8,7 +8,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Configuration for the sheet-coin service."""
 
-    model_config = SettingsConfigDict(env_prefix="SHEET_COIN_", env_file=".env")
+    # .env also holds Compose and container settings such as TZ.
+    model_config = SettingsConfigDict(
+        env_prefix="SHEET_COIN_", env_file=".env", extra="ignore"
+    )
 
     auth_username: str
     auth_password: str
